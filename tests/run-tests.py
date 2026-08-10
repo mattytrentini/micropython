@@ -715,6 +715,10 @@ def run_tests(pyb, tests, args, result_dir, num_threads=1):
         output = run_feature_check(pyb, args, "async_check.py")
         target_capabilities["async"] = output == b"async\n"
 
+        # Check if explicit lazy imports are supported.
+        output = run_feature_check(pyb, args, "lazy_import_check.py")
+        target_capabilities["lazy-import"] = output == b"lazy_import\n"
+
         # Check if const keyword (MicroPython extension) is supported.
         output = run_feature_check(pyb, args, "const.py")
         target_capabilities["const"] = output == b"1\n"

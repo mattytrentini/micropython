@@ -53,6 +53,7 @@ _VALID_REQUIREMENTS = (
     "host-endianness",
     "int-64",
     "int-big",
+    "lazy-import",
     "native",
     "reverse-op",
     "set",
