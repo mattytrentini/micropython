@@ -265,7 +265,7 @@ static mp_obj_t pyb_lcd_make_new(const mp_obj_type_t *type, size_t n_args, size_
     init->CRCPolynomial = 0;
 
     // init the SPI bus
-    spi_init(lcd->spi, false);
+    spi_init(lcd->spi, false, NULL);
 
     // set the pins to default values
     mp_hal_pin_high(lcd->pin_cs1);

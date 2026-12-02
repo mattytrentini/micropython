@@ -28,11 +28,20 @@
 
 #include "drivers/bus/spi.h"
 #include "dma.h"
+#include "pin.h"
+
+#define SPI_PIN_COUNT (AF_PIN_TYPE_SPI_NSS + 1)
+
+typedef struct _spi_pin_config_t {
+    const machine_pin_obj_t *pin[SPI_PIN_COUNT]; // indexed by AF_PIN_TYPE_SPI_*
+    uint8_t af[SPI_PIN_COUNT];
+} spi_pin_config_t;
 
 typedef struct _spi_t {
     SPI_HandleTypeDef *spi;
     const dma_descr_t *tx_dma_descr;
     const dma_descr_t *rx_dma_descr;
+    const struct _spi_pins_t *pins;
 } spi_t;
 
 typedef struct _spi_proto_cfg_t {
@@ -65,7 +74,8 @@ extern const mp_obj_type_t pyb_spi_type;
 #define SPI_TRANSFER_TIMEOUT(len) ((len) + 100)
 
 void spi_init0(void);
-int spi_init(const spi_t *spi, bool enable_nss_pin);
+int spi_prepare_pins(const spi_t *spi, spi_pin_config_t *config, bool use_active, bool enable_nss_pin);
+int spi_init(const spi_t *spi, bool enable_nss_pin, const spi_pin_config_t *config);
 void spi_deinit(const spi_t *spi_obj);
 void spi_deinit_all(void);
 int spi_find_index(mp_obj_t id);

@@ -94,6 +94,10 @@ Methods
        and cannot be changed. In some cases, hardware blocks allow 2-3 alternative pin sets for
        a hardware SPI block. Arbitrary pin assignments are possible only for a bitbanging SPI driver
        (``id`` = -1).
+       On STM32, the constructor and ``init`` accept pins that support the
+       requested signal on the selected SPI bus. Omitted pins use the board
+       defaults in the constructor and keep their current assignments in
+       ``init``. Reassigning a hardware bus affects all users of that bus.
      - ``pins`` - WiPy port doesn't ``sck``, ``mosi``, ``miso`` arguments, and instead allows to
        specify them as a tuple of ``pins`` parameter.
 

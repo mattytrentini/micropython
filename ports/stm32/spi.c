@@ -68,38 +68,82 @@ static SPI_HandleTypeDef SPIHandle6 = {.Instance = NULL};
 static SPI_HandleTypeDef SPIHandleSubGhz = {.Instance = NULL};
 #endif
 
+typedef struct _spi_pins_t {
+    const machine_pin_obj_t *defaults[SPI_PIN_COUNT];
+    spi_pin_config_t *active;
+} spi_pins_t;
+
+#define SPI_BUS(n) { \
+        &SPIHandle##n, &dma_SPI_##n##_TX, &dma_SPI_##n##_RX, \
+        &(const spi_pins_t){ \
+            .defaults = { \
+                [AF_PIN_TYPE_SPI_SCK] = MICROPY_HW_SPI##n##_SCK, \
+                [AF_PIN_TYPE_SPI_MISO] = MICROPY_HW_SPI##n##_MISO, \
+                [AF_PIN_TYPE_SPI_MOSI] = MICROPY_HW_SPI##n##_MOSI, \
+                [AF_PIN_TYPE_SPI_NSS] = MICROPY_HW_SPI##n##_NSS, \
+            }, \
+            .active = &(spi_pin_config_t){.pin = {NULL}, .af = {0}}, \
+        }, \
+}
+
+#ifndef MICROPY_HW_SPI1_MISO
+#define MICROPY_HW_SPI1_MISO NULL
+#endif
+#ifndef MICROPY_HW_SPI2_MISO
+#define MICROPY_HW_SPI2_MISO NULL
+#endif
+#ifndef MICROPY_HW_SPI3_MISO
+#define MICROPY_HW_SPI3_MISO NULL
+#endif
+#ifndef MICROPY_HW_SPI4_MISO
+#define MICROPY_HW_SPI4_MISO NULL
+#endif
+#ifndef MICROPY_HW_SPI5_MISO
+#define MICROPY_HW_SPI5_MISO NULL
+#endif
+#ifndef MICROPY_HW_SPI6_MISO
+#define MICROPY_HW_SPI6_MISO NULL
+#endif
+#ifndef MICROPY_HW_SPI1_NSS
+#define MICROPY_HW_SPI1_NSS NULL
+#endif
+#ifndef MICROPY_HW_SPI2_NSS
+#define MICROPY_HW_SPI2_NSS NULL
+#endif
+#ifndef MICROPY_HW_SPI3_NSS
+#define MICROPY_HW_SPI3_NSS NULL
+#endif
+#ifndef MICROPY_HW_SPI4_NSS
+#define MICROPY_HW_SPI4_NSS NULL
+#endif
+#ifndef MICROPY_HW_SPI5_NSS
+#define MICROPY_HW_SPI5_NSS NULL
+#endif
+#ifndef MICROPY_HW_SPI6_NSS
+#define MICROPY_HW_SPI6_NSS NULL
+#endif
+
 const spi_t spi_obj[6] = {
     #if defined(MICROPY_HW_SPI1_SCK)
-    {&SPIHandle1, &dma_SPI_1_TX, &dma_SPI_1_RX},
-    #else
-    {NULL, NULL, NULL},
+    [0] = SPI_BUS(1),
     #endif
     #if defined(MICROPY_HW_SPI2_SCK)
-    {&SPIHandle2, &dma_SPI_2_TX, &dma_SPI_2_RX},
-    #else
-    {NULL, NULL, NULL},
+    [1] = SPI_BUS(2),
     #endif
     #if defined(MICROPY_HW_SPI3_SCK)
-    {&SPIHandle3, &dma_SPI_3_TX, &dma_SPI_3_RX},
+    [2] = SPI_BUS(3),
     #elif MICROPY_HW_SUBGHZSPI_ID == 3
-    {&SPIHandleSubGhz, &dma_SPI_SUBGHZ_TX, &dma_SPI_SUBGHZ_RX},
-    #else
-    {NULL, NULL, NULL},
+    // Internal radio bus: no GPIO mappings.
+    [2] = {&SPIHandleSubGhz, &dma_SPI_SUBGHZ_TX, &dma_SPI_SUBGHZ_RX, NULL},
     #endif
     #if defined(MICROPY_HW_SPI4_SCK)
-    {&SPIHandle4, &dma_SPI_4_TX, &dma_SPI_4_RX},
-    #else
-    {NULL, NULL, NULL},
+    [3] = SPI_BUS(4),
     #endif
     #if defined(MICROPY_HW_SPI5_SCK)
-    {&SPIHandle5, &dma_SPI_5_TX, &dma_SPI_5_RX},
-    #else
-    {NULL, NULL, NULL},
+    [4] = SPI_BUS(5),
     #endif
     #if defined(MICROPY_HW_SPI6_SCK)
-    {&SPIHandle6, &dma_SPI_6_TX, &dma_SPI_6_RX},
-    #else
-    {NULL, NULL, NULL},
+    [5] = SPI_BUS(6),
     #endif
 };
 
@@ -365,24 +409,88 @@ void spi_set_params(const spi_t *spi_obj, uint32_t prescale, int32_t baudrate,
     }
 }
 
-// TODO allow to take a list of pins to use
-int spi_init(const spi_t *self, bool enable_nss_pin) {
+// Fill missing pins and resolve their AFs without changing the active route.
+// Return the first invalid signal role, or -1 on success.
+int spi_prepare_pins(const spi_t *self, spi_pin_config_t *config, bool use_active, bool enable_nss_pin) {
+    const spi_pins_t *pins = self->pins;
+    const machine_pin_obj_t *const *base = NULL;
+    if (pins != NULL) {
+        base = pins->defaults;
+        if (use_active && pins->active->pin[AF_PIN_TYPE_SPI_SCK] != NULL) {
+            base = pins->active->pin;
+        }
+    }
+    unsigned int unit = self - spi_obj + 1;
+    for (size_t i = 0; i < SPI_PIN_COUNT; ++i) {
+        const machine_pin_obj_t *pin = config->pin[i];
+        if (i == AF_PIN_TYPE_SPI_NSS && !enable_nss_pin) {
+            pin = NULL;
+        } else if (pin == NULL && base != NULL) {
+            pin = base[i];
+        }
+        config->pin[i] = pin;
+        if (pin == NULL) {
+            config->af[i] = 0;
+            continue;
+        }
+        if (pins == NULL || (MICROPY_HW_SPI_IS_STATIC(unit) && pin != pins->defaults[i])) {
+            return i;
+        }
+        for (size_t j = 0; j < i; ++j) {
+            if (pin == config->pin[j]) {
+                return i;
+            }
+        }
+        const pin_af_obj_t *af = pin->af;
+        const pin_af_obj_t *end = af + pin->num_af;
+        for (; af != end; ++af) {
+            if (af->fn == AF_FN_SPI && af->unit == unit && af->type == i) {
+                config->af[i] = af->idx;
+                break;
+            }
+        }
+        if (af == end) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void spi_release_pins(const spi_t *self, const spi_pin_config_t *next) {
+    unsigned int unit = self - spi_obj + 1;
+    (void)unit; // Boards can define the macros below as constants.
+    if (self->pins == NULL || MICROPY_HW_SPI_IS_RESERVED(unit) || MICROPY_HW_SPI_IS_STATIC(unit)) {
+        return;
+    }
+    const spi_pin_config_t *active = self->pins->active;
+    for (size_t i = 0; i < SPI_PIN_COUNT; ++i) {
+        const machine_pin_obj_t *pin = active->pin[i];
+        // Leave pins already repurposed by the application alone.
+        if (pin != NULL && (next == NULL || pin != next->pin[i])
+            && pin_get_mode(pin) == GPIO_MODE_AF_PP && pin_get_af(pin) == active->af[i]) {
+            mp_hal_pin_input(pin);
+        }
+    }
+}
+
+// If provided, config has already been validated by the machine SPI binding.
+int spi_init(const spi_t *self, bool enable_nss_pin, const spi_pin_config_t *config) {
+    spi_pin_config_t defaults;
+    if (config == NULL) {
+        memset(defaults.pin, 0, sizeof(defaults.pin));
+        if (spi_prepare_pins(self, &defaults, false, enable_nss_pin) >= 0) {
+            return -MP_EINVAL;
+        }
+        config = &defaults;
+    }
+
     SPI_HandleTypeDef *spi = self->spi;
     uint32_t irqn = 0;
-    const machine_pin_obj_t *pins[4] = { NULL, NULL, NULL, NULL };
 
     if (0) {
     #if defined(MICROPY_HW_SPI1_SCK)
     } else if (spi->Instance == SPI1) {
         irqn = SPI1_IRQn;
-        #if defined(MICROPY_HW_SPI1_NSS)
-        pins[0] = MICROPY_HW_SPI1_NSS;
-        #endif
-        pins[1] = MICROPY_HW_SPI1_SCK;
-        #if defined(MICROPY_HW_SPI1_MISO)
-        pins[2] = MICROPY_HW_SPI1_MISO;
-        #endif
-        pins[3] = MICROPY_HW_SPI1_MOSI;
         // enable the SPI clock
         __HAL_RCC_SPI1_CLK_ENABLE();
     #endif
@@ -393,14 +501,6 @@ int spi_init(const spi_t *self, bool enable_nss_pin) {
         #else
         irqn = SPI2_IRQn;
         #endif
-        #if defined(MICROPY_HW_SPI2_NSS)
-        pins[0] = MICROPY_HW_SPI2_NSS;
-        #endif
-        pins[1] = MICROPY_HW_SPI2_SCK;
-        #if defined(MICROPY_HW_SPI2_MISO)
-        pins[2] = MICROPY_HW_SPI2_MISO;
-        #endif
-        pins[3] = MICROPY_HW_SPI2_MOSI;
         // enable the SPI clock
         __HAL_RCC_SPI2_CLK_ENABLE();
     #endif
@@ -411,63 +511,30 @@ int spi_init(const spi_t *self, bool enable_nss_pin) {
         #else
         irqn = SPI3_IRQn;
         #endif
-        #if defined(MICROPY_HW_SPI3_NSS)
-        pins[0] = MICROPY_HW_SPI3_NSS;
-        #endif
-        pins[1] = MICROPY_HW_SPI3_SCK;
-        #if defined(MICROPY_HW_SPI3_MISO)
-        pins[2] = MICROPY_HW_SPI3_MISO;
-        #endif
-        pins[3] = MICROPY_HW_SPI3_MOSI;
         // enable the SPI clock
         __HAL_RCC_SPI3_CLK_ENABLE();
     #endif
     #if defined(MICROPY_HW_SPI4_SCK)
     } else if (spi->Instance == SPI4) {
         irqn = SPI4_IRQn;
-        #if defined(MICROPY_HW_SPI4_NSS)
-        pins[0] = MICROPY_HW_SPI4_NSS;
-        #endif
-        pins[1] = MICROPY_HW_SPI4_SCK;
-        #if defined(MICROPY_HW_SPI4_MISO)
-        pins[2] = MICROPY_HW_SPI4_MISO;
-        #endif
-        pins[3] = MICROPY_HW_SPI4_MOSI;
         // enable the SPI clock
         __HAL_RCC_SPI4_CLK_ENABLE();
     #endif
     #if defined(MICROPY_HW_SPI5_SCK)
     } else if (spi->Instance == SPI5) {
         irqn = SPI5_IRQn;
-        #if defined(MICROPY_HW_SPI5_NSS)
-        pins[0] = MICROPY_HW_SPI5_NSS;
-        #endif
-        pins[1] = MICROPY_HW_SPI5_SCK;
-        #if defined(MICROPY_HW_SPI5_MISO)
-        pins[2] = MICROPY_HW_SPI5_MISO;
-        #endif
-        pins[3] = MICROPY_HW_SPI5_MOSI;
         // enable the SPI clock
         __HAL_RCC_SPI5_CLK_ENABLE();
     #endif
     #if defined(MICROPY_HW_SPI6_SCK)
     } else if (spi->Instance == SPI6) {
         irqn = SPI6_IRQn;
-        #if defined(MICROPY_HW_SPI6_NSS)
-        pins[0] = MICROPY_HW_SPI6_NSS;
-        #endif
-        pins[1] = MICROPY_HW_SPI6_SCK;
-        #if defined(MICROPY_HW_SPI6_MISO)
-        pins[2] = MICROPY_HW_SPI6_MISO;
-        #endif
-        pins[3] = MICROPY_HW_SPI6_MOSI;
         // enable the SPI clock
         __HAL_RCC_SPI6_CLK_ENABLE();
     #endif
     #if defined(MICROPY_HW_SUBGHZSPI_ID)
     } else if (spi->Instance == SUBGHZSPI) {
         irqn = SUBGHZSPI_IRQn;
-        // pins remain all NULL, internal bus has no GPIO mappings
         __HAL_RCC_SUBGHZSPI_CLK_ENABLE();
     #endif
     } else {
@@ -475,23 +542,20 @@ int spi_init(const spi_t *self, bool enable_nss_pin) {
         return -MP_EINVAL;
     }
 
-    // init the GPIO lines
-    uint32_t mode = MP_HAL_PIN_MODE_ALT;
-    uint32_t pull = spi->Init.CLKPolarity == SPI_POLARITY_LOW ? MP_HAL_PIN_PULL_DOWN : MP_HAL_PIN_PULL_UP;
-    for (uint i = (enable_nss_pin ? 0 : 1); i < 4; i++) {
-        if (pins[i] == NULL) {
-            continue;
-        }
-        if (!mp_hal_pin_config_alt(pins[i], mode, pull, AF_FN_SPI, (self - &spi_obj[0]) + 1)) {
-            // Pin does not have SPI alternate function.
-            return -MP_EINVAL;
-        }
+    // Initialise the SPI device before switching the GPIO routing.
+    if (HAL_SPI_Init(spi) != HAL_OK) {
+        return -MP_EIO;
     }
 
-    // init the SPI device
-    if (HAL_SPI_Init(spi) != HAL_OK) {
-        // init error
-        return -MP_EIO;
+    spi_release_pins(self, config);
+    uint32_t pull = spi->Init.CLKPolarity == SPI_POLARITY_LOW ? MP_HAL_PIN_PULL_DOWN : MP_HAL_PIN_PULL_UP;
+    for (size_t i = 0; i < SPI_PIN_COUNT; ++i) {
+        if (config->pin[i] != NULL) {
+            mp_hal_pin_config(config->pin[i], MP_HAL_PIN_MODE_ALT, pull, config->af[i]);
+        }
+    }
+    if (self->pins != NULL) {
+        *self->pins->active = *config;
     }
 
     // After calling HAL_SPI_Init() it seems that the DMA gets disconnected if
@@ -572,6 +636,10 @@ void spi_deinit(const spi_t *spi_obj) {
         HAL_NVIC_DisableIRQ(SUBGHZSPI_IRQn);
 
     #endif
+    }
+    spi_release_pins(spi_obj, NULL);
+    if (spi_obj->pins != NULL) {
+        memset(spi_obj->pins->active, 0, sizeof(*spi_obj->pins->active));
     }
 }
 
@@ -837,7 +905,7 @@ static int spi_proto_ioctl(void *self_in, uint32_t cmd) {
             self->spi->spi->Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
             spi_set_params(self->spi, 0xffffffff, self->baudrate,
                 self->polarity, self->phase, self->bits, self->firstbit);
-            return spi_init(self->spi, false);
+            return spi_init(self->spi, false, NULL);
 
         case MP_SPI_IOCTL_DEINIT:
             spi_deinit(self->spi);

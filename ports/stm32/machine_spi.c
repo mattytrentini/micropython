@@ -42,6 +42,23 @@ static const machine_hard_spi_obj_t machine_hard_spi_obj[] = {
     {{&machine_spi_type}, &spi_obj[5]},
 };
 
+static void machine_hard_spi_prepare_pins(const spi_t *spi, bool use_active,
+    mp_obj_t sck, mp_obj_t mosi, mp_obj_t miso, spi_pin_config_t *config) {
+    config->pin[AF_PIN_TYPE_SPI_SCK] = sck == mp_const_none ? NULL : mp_hal_get_pin_obj(sck);
+    config->pin[AF_PIN_TYPE_SPI_MOSI] = mosi == mp_const_none ? NULL : mp_hal_get_pin_obj(mosi);
+    config->pin[AF_PIN_TYPE_SPI_MISO] = miso == mp_const_none ? NULL : mp_hal_get_pin_obj(miso);
+    config->pin[AF_PIN_TYPE_SPI_NSS] = NULL;
+    int invalid = spi_prepare_pins(spi, config, use_active, false);
+    if (invalid >= 0) {
+        static const qstr names[] = {
+            [AF_PIN_TYPE_SPI_SCK] = MP_QSTR_sck,
+            [AF_PIN_TYPE_SPI_MOSI] = MP_QSTR_mosi,
+            [AF_PIN_TYPE_SPI_MISO] = MP_QSTR_miso,
+        };
+        mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("invalid %q pin for this SPI bus"), names[invalid]);
+    }
+}
+
 static void machine_hard_spi_print(const mp_print_t *print, mp_obj_t self_in, mp_print_kind_t kind) {
     machine_hard_spi_obj_t *self = MP_OBJ_TO_PTR(self_in);
     spi_print(print, self->spi, false);
@@ -58,9 +75,9 @@ mp_obj_t machine_hard_spi_make_new(const mp_obj_type_t *type, size_t n_args, siz
         { MP_QSTR_phase,    MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 0} },
         { MP_QSTR_bits,     MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 8} },
         { MP_QSTR_firstbit, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = SPI_FIRSTBIT_MSB} },
-        { MP_QSTR_sck,      MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
-        { MP_QSTR_mosi,     MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
-        { MP_QSTR_miso,     MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
+        { MP_QSTR_sck,      MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_rom_obj = MP_ROM_NONE} },
+        { MP_QSTR_mosi,     MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_rom_obj = MP_ROM_NONE} },
+        { MP_QSTR_miso,     MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_rom_obj = MP_ROM_NONE} },
     };
     mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
     mp_arg_parse_all_kw_array(n_args, n_kw, all_args, MP_ARRAY_SIZE(allowed_args), allowed_args, args);
@@ -69,12 +86,9 @@ mp_obj_t machine_hard_spi_make_new(const mp_obj_type_t *type, size_t n_args, siz
     int spi_id = spi_find_index(args[ARG_id].u_obj);
     const machine_hard_spi_obj_t *self = &machine_hard_spi_obj[spi_id - 1];
 
-    // here we would check the sck/mosi/miso pins and configure them, but it's not implemented
-    if (args[ARG_sck].u_obj != MP_OBJ_NULL
-        || args[ARG_mosi].u_obj != MP_OBJ_NULL
-        || args[ARG_miso].u_obj != MP_OBJ_NULL) {
-        mp_raise_ValueError(MP_ERROR_TEXT("explicit choice of sck/mosi/miso is not implemented"));
-    }
+    spi_pin_config_t pins;
+    machine_hard_spi_prepare_pins(self->spi, false,
+        args[ARG_sck].u_obj, args[ARG_mosi].u_obj, args[ARG_miso].u_obj, &pins);
 
     // set the SPI configuration values
     SPI_InitTypeDef *init = &self->spi->spi->Init;
@@ -93,7 +107,7 @@ mp_obj_t machine_hard_spi_make_new(const mp_obj_type_t *type, size_t n_args, siz
         args[ARG_firstbit].u_int);
 
     // init the SPI bus
-    int ret = spi_init(self->spi, false);
+    int ret = spi_init(self->spi, false, &pins);
     if (ret != 0) {
         mp_raise_OSError(-ret);
     }
@@ -104,16 +118,23 @@ mp_obj_t machine_hard_spi_make_new(const mp_obj_type_t *type, size_t n_args, siz
 static void machine_hard_spi_init(mp_obj_base_t *self_in, size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
     machine_hard_spi_obj_t *self = (machine_hard_spi_obj_t *)self_in;
 
-    enum { ARG_baudrate, ARG_polarity, ARG_phase, ARG_bits, ARG_firstbit };
+    enum { ARG_baudrate, ARG_polarity, ARG_phase, ARG_bits, ARG_firstbit, ARG_sck, ARG_mosi, ARG_miso };
     static const mp_arg_t allowed_args[] = {
         { MP_QSTR_baudrate, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = -1} },
         { MP_QSTR_polarity, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = -1} },
         { MP_QSTR_phase,    MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = -1} },
         { MP_QSTR_bits,     MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = -1} },
         { MP_QSTR_firstbit, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = -1} },
+        { MP_QSTR_sck,      MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_rom_obj = MP_ROM_NONE} },
+        { MP_QSTR_mosi,     MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_rom_obj = MP_ROM_NONE} },
+        { MP_QSTR_miso,     MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_rom_obj = MP_ROM_NONE} },
     };
     mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
     mp_arg_parse_all(n_args, pos_args, kw_args, MP_ARRAY_SIZE(allowed_args), allowed_args, args);
+
+    spi_pin_config_t pins;
+    machine_hard_spi_prepare_pins(self->spi, true,
+        args[ARG_sck].u_obj, args[ARG_mosi].u_obj, args[ARG_miso].u_obj, &pins);
 
     // set the SPI configuration values
     spi_set_params(self->spi, 0xffffffff, args[ARG_baudrate].u_int,
@@ -121,7 +142,7 @@ static void machine_hard_spi_init(mp_obj_base_t *self_in, size_t n_args, const m
         args[ARG_firstbit].u_int);
 
     // re-init the SPI bus
-    int ret = spi_init(self->spi, false);
+    int ret = spi_init(self->spi, false, &pins);
     if (ret != 0) {
         mp_raise_OSError(-ret);
     }
