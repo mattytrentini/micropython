@@ -337,6 +337,8 @@ int pyb_i2c_init(I2C_HandleTypeDef *i2c) {
         return -MP_EINVAL;
     }
 
+    machine_i2c_deinit_bus(i2c_unit);
+
     // init the GPIO lines
     uint32_t mode = MP_HAL_PIN_MODE_ALT_OPEN_DRAIN;
     uint32_t pull = MP_HAL_PIN_PULL_NONE; // have external pull-up resistors on both lines

@@ -782,6 +782,9 @@ soft_reset_exit:
     timer_deinit();
     uart_deinit_all();
     spi_deinit_all();
+    #if MICROPY_HW_ENABLE_HW_I2C
+    machine_i2c_deinit_all();
+    #endif
     #if MICROPY_PY_PYB_LEGACY && MICROPY_HW_ENABLE_HW_I2C
     pyb_i2c_deinit_all();
     #endif

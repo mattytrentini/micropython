@@ -58,6 +58,10 @@ void i2c_er_irq_handler(mp_uint_t i2c_id);
 
 typedef I2C_TypeDef i2c_t;
 
+int i2c_pin_af(mp_hal_pin_obj_t pin, unsigned int unit, unsigned int role);
+void machine_i2c_deinit_bus(unsigned int unit);
+void machine_i2c_deinit_all(void);
+
 int i2c_init(i2c_t *i2c, mp_hal_pin_obj_t scl, mp_hal_pin_obj_t sda, uint32_t freq, uint16_t timeout);
 int i2c_start_addr(i2c_t *i2c, int rd_wrn, uint16_t addr, size_t len, bool stop);
 int i2c_read(i2c_t *i2c, uint8_t *dest, size_t len, size_t next_len);

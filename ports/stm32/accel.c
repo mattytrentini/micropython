@@ -91,6 +91,7 @@ void accel_init(void) {
 
 static void accel_start(void) {
     // start the I2C bus in master mode
+    machine_i2c_deinit_bus(1);
     i2c_init(I2C1, MICROPY_HW_I2C1_SCL, MICROPY_HW_I2C1_SDA, 400000, I2C_TIMEOUT_MS);
 
     #if MICROPY_HW_HAS_MMA7660

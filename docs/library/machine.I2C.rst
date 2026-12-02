@@ -69,6 +69,12 @@ Constructors
    that can be changed in this constructor.  Others will have fixed values
    of *scl* and *sda* that cannot be changed.
 
+   On STM32, explicit pins must support the selected bus and their respective
+   SCL or SDA roles. The constructor uses board defaults for omitted pins;
+   ``init`` keeps the current pins when omitted. Pin selection does not change
+   whether a board uses hardware I2C or a software implementation for a
+   numbered bus. Reassigning a bus affects all users of that bus.
+
 .. _machine.SoftI2C:
 .. class:: SoftI2C(scl, sda, *, freq=400000, timeout=50000)
 

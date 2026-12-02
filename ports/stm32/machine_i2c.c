@@ -34,7 +34,24 @@
 
 #define I2C_POLL_DEFAULT_TIMEOUT_US (50000) // 50ms
 
+static const mp_hal_pin_obj_t i2c_default_pins[MICROPY_HW_MAX_I2C][2] = {
+    #if defined(MICROPY_HW_I2C1_SCL)
+    [0] = {MICROPY_HW_I2C1_SCL, MICROPY_HW_I2C1_SDA},
+    #endif
+    #if defined(MICROPY_HW_I2C2_SCL)
+    [1] = {MICROPY_HW_I2C2_SCL, MICROPY_HW_I2C2_SDA},
+    #endif
+    #if defined(MICROPY_HW_I2C3_SCL)
+    [2] = {MICROPY_HW_I2C3_SCL, MICROPY_HW_I2C3_SDA},
+    #endif
+    #if defined(MICROPY_HW_I2C4_SCL)
+    [3] = {MICROPY_HW_I2C4_SCL, MICROPY_HW_I2C4_SDA},
+    #endif
+};
+
 #if defined(STM32F0) || defined(STM32F4) || defined(STM32F7) || defined(STM32G4) || defined(STM32H7) || defined(STM32L1) || defined(STM32L4) || defined(STM32U5)
+#define MACHINE_I2C_POLLING (1)
+#define MACHINE_I2C_GPIO_MODE GPIO_MODE_AF_OD
 
 typedef struct _machine_hard_i2c_obj_t {
     mp_obj_base_t base;
@@ -43,23 +60,30 @@ typedef struct _machine_hard_i2c_obj_t {
     mp_hal_pin_obj_t sda;
 } machine_hard_i2c_obj_t;
 
-static const machine_hard_i2c_obj_t machine_hard_i2c_obj[MICROPY_HW_MAX_I2C] = {
+static machine_hard_i2c_obj_t machine_hard_i2c_obj[MICROPY_HW_MAX_I2C] = {
     #if defined(MICROPY_HW_I2C1_SCL)
-    [0] = {{&machine_i2c_type}, I2C1, MICROPY_HW_I2C1_SCL, MICROPY_HW_I2C1_SDA},
+    [0] = {{&machine_i2c_type}, I2C1, NULL, NULL},
     #endif
     #if defined(MICROPY_HW_I2C2_SCL)
-    [1] = {{&machine_i2c_type}, I2C2, MICROPY_HW_I2C2_SCL, MICROPY_HW_I2C2_SDA},
+    [1] = {{&machine_i2c_type}, I2C2, NULL, NULL},
     #endif
     #if defined(MICROPY_HW_I2C3_SCL)
-    [2] = {{&machine_i2c_type}, I2C3, MICROPY_HW_I2C3_SCL, MICROPY_HW_I2C3_SDA},
+    [2] = {{&machine_i2c_type}, I2C3, NULL, NULL},
     #endif
     #if defined(MICROPY_HW_I2C4_SCL)
-    [3] = {{&machine_i2c_type}, I2C4, MICROPY_HW_I2C4_SCL, MICROPY_HW_I2C4_SDA},
+    [3] = {{&machine_i2c_type}, I2C4, NULL, NULL},
     #endif
 };
 
 static void machine_hard_i2c_print(const mp_print_t *print, mp_obj_t self_in, mp_print_kind_t kind) {
     machine_hard_i2c_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    size_t index = self - machine_hard_i2c_obj;
+    if (self->scl == NULL) {
+        mp_printf(print, "I2C(%u)", (unsigned int)index + 1);
+        return;
+    }
+    mp_hal_pin_obj_t scl = self->scl;
+    mp_hal_pin_obj_t sda = self->sda;
 
     #if defined(STM32F4) || defined(STM32L1)
 
@@ -74,8 +98,7 @@ static void machine_hard_i2c_print(const mp_print_t *print, mp_obj_t self_in, mp
     }
 
     mp_printf(print, "I2C(%u, scl=%q, sda=%q, freq=%u)",
-        self - &machine_hard_i2c_obj[0] + 1,
-        mp_hal_pin_name(self->scl), mp_hal_pin_name(self->sda),
+        (unsigned int)index + 1, mp_hal_pin_name(scl), mp_hal_pin_name(sda),
         freq);
 
     #else
@@ -86,20 +109,17 @@ static void machine_hard_i2c_print(const mp_print_t *print, mp_obj_t self_in, mp
     uint32_t scll = timingr & 0xff;
     uint32_t freq = HAL_RCC_GetPCLK1Freq() / (presc + 1) / (sclh + scll + 2);
     mp_printf(print, "I2C(%u, scl=%q, sda=%q, freq=%u, timingr=0x%08x)",
-        self - &machine_hard_i2c_obj[0] + 1,
-        mp_hal_pin_name(self->scl), mp_hal_pin_name(self->sda),
+        (unsigned int)index + 1, mp_hal_pin_name(scl), mp_hal_pin_name(sda),
         freq, timingr);
 
     #endif
 }
 
-void machine_hard_i2c_init(machine_hard_i2c_obj_t *self, uint32_t freq, uint32_t timeout_us) {
-    uint32_t timeout_ms = (timeout_us + 999) / 1000;
-    i2c_init(self->i2c, self->scl, self->sda, freq, timeout_ms);
-}
-
-int machine_hard_i2c_transfer(mp_obj_base_t *self_in, uint16_t addr, size_t n, mp_machine_i2c_buf_t *bufs, unsigned int flags) {
+static int machine_hard_i2c_transfer(mp_obj_base_t *self_in, uint16_t addr, size_t n, mp_machine_i2c_buf_t *bufs, unsigned int flags) {
     machine_hard_i2c_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    if (self->scl == NULL) {
+        return -MP_EIO;
+    }
 
     size_t remain_len = 0;
     for (size_t i = 0; i < n; ++i) {
@@ -131,32 +151,39 @@ int machine_hard_i2c_transfer(mp_obj_base_t *self_in, uint16_t addr, size_t n, m
 #else
 
 // No hardware I2C driver for this MCU so use the software implementation
+#define MACHINE_I2C_POLLING (0)
+#define MACHINE_I2C_GPIO_MODE GPIO_MODE_OUTPUT_OD
 
 typedef mp_machine_soft_i2c_obj_t machine_hard_i2c_obj_t;
 
 static machine_hard_i2c_obj_t machine_hard_i2c_obj[MICROPY_HW_MAX_I2C] = {
     #if defined(MICROPY_HW_I2C1_SCL)
-    [0] = {{&machine_i2c_type}, 1, I2C_POLL_DEFAULT_TIMEOUT_US, MICROPY_HW_I2C1_SCL, MICROPY_HW_I2C1_SDA},
+    [0] = {{&machine_i2c_type}, 1, I2C_POLL_DEFAULT_TIMEOUT_US, NULL, NULL},
     #endif
     #if defined(MICROPY_HW_I2C2_SCL)
-    [1] = {{&machine_i2c_type}, 1, I2C_POLL_DEFAULT_TIMEOUT_US, MICROPY_HW_I2C2_SCL, MICROPY_HW_I2C2_SDA},
+    [1] = {{&machine_i2c_type}, 1, I2C_POLL_DEFAULT_TIMEOUT_US, NULL, NULL},
     #endif
     #if defined(MICROPY_HW_I2C3_SCL)
-    [2] = {{&machine_i2c_type}, 1, I2C_POLL_DEFAULT_TIMEOUT_US, MICROPY_HW_I2C3_SCL, MICROPY_HW_I2C3_SDA},
+    [2] = {{&machine_i2c_type}, 1, I2C_POLL_DEFAULT_TIMEOUT_US, NULL, NULL},
     #endif
     #if defined(MICROPY_HW_I2C4_SCL)
-    [3] = {{&machine_i2c_type}, 1, I2C_POLL_DEFAULT_TIMEOUT_US, MICROPY_HW_I2C4_SCL, MICROPY_HW_I2C4_SDA},
+    [3] = {{&machine_i2c_type}, 1, I2C_POLL_DEFAULT_TIMEOUT_US, NULL, NULL},
     #endif
 };
 
 static void machine_hard_i2c_print(const mp_print_t *print, mp_obj_t self_in, mp_print_kind_t kind) {
     machine_hard_i2c_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    size_t index = self - machine_hard_i2c_obj;
+    if (self->scl == NULL) {
+        mp_printf(print, "I2C(%u)", (unsigned int)index + 1);
+        return;
+    }
+    uint32_t freq = self->us_delay ? 500000 / self->us_delay : 1000000;
     mp_printf(print, "I2C(%u, scl=%q, sda=%q, freq=%u, timeout=%u)",
-        self - &machine_hard_i2c_obj[0] + 1,
-        self->scl->name, self->sda->name, 500000 / self->us_delay, self->us_timeout);
+        (unsigned int)index + 1, self->scl->name, self->sda->name, freq, self->us_timeout);
 }
 
-static void machine_hard_i2c_init(machine_hard_i2c_obj_t *self, uint32_t freq, uint32_t timeout) {
+static void machine_soft_i2c_configure(machine_hard_i2c_obj_t *self, mp_hal_pin_obj_t scl, mp_hal_pin_obj_t sda, uint32_t freq, uint32_t timeout) {
     // set parameters
     if (freq >= 1000000) {
         // allow fastest possible bit-bang rate
@@ -170,12 +197,22 @@ static void machine_hard_i2c_init(machine_hard_i2c_obj_t *self, uint32_t freq, u
 
     self->us_timeout = timeout;
 
-    // init pins
-    mp_hal_pin_open_drain(self->scl);
-    mp_hal_pin_open_drain(self->sda);
+    // Release the bus lines before switching them to open-drain outputs.
+    mp_hal_gpio_clock_enable(scl->gpio);
+    mp_hal_gpio_clock_enable(sda->gpio);
+    mp_hal_pin_high(scl);
+    mp_hal_pin_high(sda);
+    mp_hal_pin_open_drain(scl);
+    mp_hal_pin_open_drain(sda);
 }
 
-#define machine_hard_i2c_transfer mp_machine_soft_i2c_transfer
+static int machine_hard_i2c_transfer(mp_obj_base_t *self_in, uint16_t addr, size_t n, mp_machine_i2c_buf_t *bufs, unsigned int flags) {
+    machine_hard_i2c_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    if (self->scl == NULL) {
+        return -MP_EIO;
+    }
+    return mp_machine_soft_i2c_transfer(self_in, addr, n, bufs, flags);
+}
 
 #endif
 
@@ -188,47 +225,126 @@ static void machine_hard_i2c_init(machine_hard_i2c_obj_t *self, uint32_t freq, u
 #define MACHINE_I2C_TIMINGR (0)
 #endif
 
-mp_obj_t machine_hard_i2c_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
-    MP_MACHINE_I2C_CHECK_FOR_LEGACY_SOFTI2C_CONSTRUCTION(n_args, n_kw, all_args);
-
-    // parse args
-    enum { ARG_id, ARG_scl, ARG_sda, ARG_freq, ARG_timeout, ARG_timingr };
-    static const mp_arg_t allowed_args[] = {
-        { MP_QSTR_id, MP_ARG_REQUIRED | MP_ARG_OBJ },
-        { MP_QSTR_scl, MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
-        { MP_QSTR_sda, MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
-        { MP_QSTR_freq, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 400000} },
-        { MP_QSTR_timeout, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = I2C_POLL_DEFAULT_TIMEOUT_US} },
-        #if MACHINE_I2C_TIMINGR
-        { MP_QSTR_timingr, MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_rom_obj = MP_ROM_NONE} },
-        #endif
-    };
-    mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
-    mp_arg_parse_all_kw_array(n_args, n_kw, all_args, MP_ARRAY_SIZE(allowed_args), allowed_args, args);
-
-    // get static peripheral object
-    int i2c_id = i2c_find_peripheral(args[ARG_id].u_obj);
-    machine_hard_i2c_obj_t *self = (machine_hard_i2c_obj_t *)&machine_hard_i2c_obj[i2c_id - 1];
-
-    // here we would check the scl/sda pins and configure them, but it's not implemented
-    if (args[ARG_scl].u_obj != MP_OBJ_NULL || args[ARG_sda].u_obj != MP_OBJ_NULL) {
-        mp_raise_ValueError(MP_ERROR_TEXT("explicit choice of scl/sda is not implemented"));
-    }
-
-    // initialise the I2C peripheral
-    machine_hard_i2c_init(self, args[ARG_freq].u_int, args[ARG_timeout].u_int);
-
+enum { ARG_id, ARG_scl, ARG_sda, ARG_freq, ARG_timeout, ARG_timingr };
+static const mp_arg_t machine_i2c_allowed_args[] = {
+    { MP_QSTR_id, MP_ARG_REQUIRED | MP_ARG_OBJ },
+    { MP_QSTR_scl, MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_rom_obj = MP_ROM_NONE} },
+    { MP_QSTR_sda, MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_rom_obj = MP_ROM_NONE} },
+    { MP_QSTR_freq, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 400000} },
+    { MP_QSTR_timeout, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = I2C_POLL_DEFAULT_TIMEOUT_US} },
     #if MACHINE_I2C_TIMINGR
-    // If given, explicitly set the TIMINGR value
-    if (args[ARG_timingr].u_obj != mp_const_none) {
-        self->i2c->TIMINGR = mp_obj_get_int_truncated(args[ARG_timingr].u_obj);
+    { MP_QSTR_timingr, MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_rom_obj = MP_ROM_NONE} },
+    #endif
+};
+
+static void machine_i2c_release_pin(mp_hal_pin_obj_t pin, unsigned int unit, unsigned int role) {
+    #if !MACHINE_I2C_POLLING
+    (void)unit;
+    (void)role;
+    #endif
+    // Leave a pin alone if the application has already repurposed it.
+    if (pin_get_mode(pin) == MACHINE_I2C_GPIO_MODE
+        #if MACHINE_I2C_POLLING
+        && (int)pin_get_af(pin) == i2c_pin_af(pin, unit, role)
+        #endif
+        ) {
+        mp_hal_pin_input(pin);
+    }
+}
+
+void machine_i2c_deinit_bus(unsigned int unit) {
+    machine_hard_i2c_obj_t *self = &machine_hard_i2c_obj[unit - 1];
+    if (self->scl != NULL) {
+        #if MACHINE_I2C_POLLING
+        self->i2c->CR1 &= ~I2C_CR1_PE;
+        #endif
+        machine_i2c_release_pin(self->scl, unit, AF_PIN_TYPE_I2C_SCL);
+        machine_i2c_release_pin(self->sda, unit, AF_PIN_TYPE_I2C_SDA);
+        self->scl = NULL;
+        self->sda = NULL;
+    }
+}
+
+void machine_i2c_deinit_all(void) {
+    for (unsigned int unit = 1; unit <= MP_ARRAY_SIZE(machine_hard_i2c_obj); ++unit) {
+        machine_i2c_deinit_bus(unit);
+    }
+}
+
+static void machine_hard_i2c_configure(machine_hard_i2c_obj_t *self, const mp_arg_val_t *args, bool use_active) {
+    size_t index = self - machine_hard_i2c_obj;
+    mp_hal_pin_obj_t scl = args[ARG_scl].u_obj != mp_const_none ? mp_hal_get_pin_obj(args[ARG_scl].u_obj)
+        : use_active && self->scl != NULL ? self->scl : i2c_default_pins[index][0];
+    mp_hal_pin_obj_t sda = args[ARG_sda].u_obj != mp_const_none ? mp_hal_get_pin_obj(args[ARG_sda].u_obj)
+        : use_active && self->sda != NULL ? self->sda : i2c_default_pins[index][1];
+
+    mp_int_t freq = args[ARG_freq].u_int;
+    if (freq <= 0) {
+        mp_raise_ValueError(MP_ERROR_TEXT("invalid I2C frequency"));
+    }
+    #if MACHINE_I2C_TIMINGR
+    bool set_timing = args[ARG_timingr].u_obj != mp_const_none;
+    uint32_t timing = set_timing ? mp_obj_get_int_truncated(args[ARG_timingr].u_obj) : 0;
+    #endif
+    #if MACHINE_I2C_POLLING
+    uint32_t timeout_ms = ((uint32_t)args[ARG_timeout].u_int + 999) / 1000;
+    int ret = i2c_init(self->i2c, scl, sda, freq, timeout_ms);
+    if (ret == -MP_EINVAL) {
+        mp_raise_ValueError(MP_ERROR_TEXT("invalid I2C frequency"));
+    }
+    if (ret < 0) {
+        mp_raise_ValueError(MP_ERROR_TEXT("invalid SCL/SDA pins for this I2C bus"));
+    }
+    #else
+    if (scl == sda || i2c_pin_af(scl, index + 1, AF_PIN_TYPE_I2C_SCL) < 0
+        || i2c_pin_af(sda, index + 1, AF_PIN_TYPE_I2C_SDA) < 0) {
+        mp_raise_ValueError(MP_ERROR_TEXT("invalid SCL/SDA pins for this I2C bus"));
+    }
+    machine_soft_i2c_configure(self, scl, sda, freq, args[ARG_timeout].u_int);
+    #endif
+    #if MACHINE_I2C_TIMINGR
+    if (set_timing) {
+        self->i2c->TIMINGR = timing;
     }
     #endif
 
+    if (self->scl != NULL) {
+        if (self->scl != scl && self->scl != sda) {
+            machine_i2c_release_pin(self->scl, index + 1, AF_PIN_TYPE_I2C_SCL);
+        }
+        if (self->sda != scl && self->sda != sda) {
+            machine_i2c_release_pin(self->sda, index + 1, AF_PIN_TYPE_I2C_SDA);
+        }
+    }
+    self->scl = scl;
+    self->sda = sda;
+}
+
+mp_obj_t machine_hard_i2c_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
+    MP_MACHINE_I2C_CHECK_FOR_LEGACY_SOFTI2C_CONSTRUCTION(n_args, n_kw, all_args);
+    mp_arg_val_t args[MP_ARRAY_SIZE(machine_i2c_allowed_args)];
+    mp_arg_parse_all_kw_array(n_args, n_kw, all_args,
+        MP_ARRAY_SIZE(machine_i2c_allowed_args), machine_i2c_allowed_args, args);
+    int i2c_id = i2c_find_peripheral(args[ARG_id].u_obj);
+    machine_hard_i2c_obj_t *self = &machine_hard_i2c_obj[i2c_id - 1];
+    machine_hard_i2c_configure(self, args, false);
     return MP_OBJ_FROM_PTR(self);
 }
 
+static void machine_hard_i2c_init(mp_obj_base_t *self_in, size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
+    mp_arg_val_t args[MP_ARRAY_SIZE(machine_i2c_allowed_args)];
+    mp_arg_parse_all(n_args, pos_args, kw_args,
+        MP_ARRAY_SIZE(machine_i2c_allowed_args) - 1, machine_i2c_allowed_args + 1, args + 1);
+    machine_hard_i2c_configure((machine_hard_i2c_obj_t *)self_in, args, true);
+}
+
+static void machine_hard_i2c_deinit(mp_obj_base_t *self_in) {
+    machine_i2c_deinit_bus((machine_hard_i2c_obj_t *)self_in - machine_hard_i2c_obj + 1);
+}
+
 static const mp_machine_i2c_p_t machine_hard_i2c_p = {
+    .init = machine_hard_i2c_init,
+    .deinit = machine_hard_i2c_deinit,
     .transfer = machine_hard_i2c_transfer,
 };
 

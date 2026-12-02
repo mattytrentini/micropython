@@ -33,6 +33,29 @@
 
 #if MICROPY_HW_ENABLE_HW_I2C
 
+int i2c_pin_af(mp_hal_pin_obj_t pin, unsigned int unit, unsigned int role) {
+    const pin_af_obj_t *af = pin->af;
+    for (size_t i = 0; i < pin->num_af; ++i, ++af) {
+        if (af->fn == AF_FN_I2C && af->unit == unit && af->type == role) {
+            return af->idx;
+        }
+    }
+    return -1;
+}
+
+#if defined(STM32F0) || defined(STM32F4) || defined(STM32F7) || defined(STM32G4) || defined(STM32H7) || defined(STM32L1) || defined(STM32L4) || defined(STM32U5)
+static int i2c_init_pins(unsigned int unit, mp_hal_pin_obj_t scl, mp_hal_pin_obj_t sda) {
+    int scl_af = i2c_pin_af(scl, unit, AF_PIN_TYPE_I2C_SCL);
+    int sda_af = i2c_pin_af(sda, unit, AF_PIN_TYPE_I2C_SDA);
+    if (scl == sda || scl_af < 0 || sda_af < 0) {
+        return -MP_EPERM;
+    }
+    mp_hal_pin_config(scl, MP_HAL_PIN_MODE_ALT_OPEN_DRAIN, MP_HAL_PIN_PULL_UP, scl_af);
+    mp_hal_pin_config(sda, MP_HAL_PIN_MODE_ALT_OPEN_DRAIN, MP_HAL_PIN_PULL_UP, sda_af);
+    return 0;
+}
+#endif
+
 #if defined(STM32F4) || defined(STM32L1)
 
 static uint16_t i2c_timeout_ms[MICROPY_HW_MAX_I2C];
@@ -40,12 +63,12 @@ static uint16_t i2c_timeout_ms[MICROPY_HW_MAX_I2C];
 int i2c_init(i2c_t *i2c, mp_hal_pin_obj_t scl, mp_hal_pin_obj_t sda, uint32_t freq, uint16_t timeout_ms) {
     uint32_t i2c_id = ((uint32_t)i2c - I2C1_BASE) / (I2C2_BASE - I2C1_BASE);
 
-    // Init pins
-    if (!mp_hal_pin_config_alt(scl, MP_HAL_PIN_MODE_ALT_OPEN_DRAIN, MP_HAL_PIN_PULL_UP, AF_FN_I2C, i2c_id + 1)) {
-        return -MP_EPERM;
+    if (freq == 0) {
+        return -MP_EINVAL;
     }
-    if (!mp_hal_pin_config_alt(sda, MP_HAL_PIN_MODE_ALT_OPEN_DRAIN, MP_HAL_PIN_PULL_UP, AF_FN_I2C, i2c_id + 1)) {
-        return -MP_EPERM;
+    int ret = i2c_init_pins(i2c_id + 1, scl, sda);
+    if (ret < 0) {
+        return ret;
     }
 
     // Save timeout value
@@ -295,12 +318,12 @@ static uint32_t i2c_get_id(i2c_t *i2c) {
 int i2c_init(i2c_t *i2c, mp_hal_pin_obj_t scl, mp_hal_pin_obj_t sda, uint32_t freq, uint16_t timeout_ms) {
     uint32_t i2c_id = i2c_get_id(i2c);
 
-    // Init pins
-    if (!mp_hal_pin_config_alt(scl, MP_HAL_PIN_MODE_ALT_OPEN_DRAIN, MP_HAL_PIN_PULL_UP, AF_FN_I2C, i2c_id + 1)) {
-        return -MP_EPERM;
+    if (freq < 100000) {
+        return -MP_EINVAL;
     }
-    if (!mp_hal_pin_config_alt(sda, MP_HAL_PIN_MODE_ALT_OPEN_DRAIN, MP_HAL_PIN_PULL_UP, AF_FN_I2C, i2c_id + 1)) {
-        return -MP_EPERM;
+    int ret = i2c_init_pins(i2c_id + 1, scl, sda);
+    if (ret < 0) {
+        return ret;
     }
 
     // Save timeout value
@@ -332,20 +355,16 @@ int i2c_init(i2c_t *i2c, mp_hal_pin_obj_t scl, mp_hal_pin_obj_t sda, uint32_t fr
         i2c->TIMINGR = 0x00300F33;
     } else if (freq >= 400000) {
         i2c->TIMINGR = 0x00702991;
-    } else if (freq >= 100000) {
-        i2c->TIMINGR = 0x10909CEC;
     } else {
-        return -MP_EINVAL;
+        i2c->TIMINGR = 0x10909CEC;
     }
     #elif defined(STM32U5)
     if (freq >= 1000000) {
         i2c->TIMINGR = 0x30909DEC;
     } else if (freq >= 400000) {
         i2c->TIMINGR = 0x00F07BFF;
-    } else if (freq >= 100000) {
-        i2c->TIMINGR = 0x00701F6B;
     } else {
-        return -MP_EINVAL;
+        i2c->TIMINGR = 0x00701F6B;
     }
     #else
     // These timing values are for f_I2CCLK=54MHz and are only approximate
@@ -353,10 +372,8 @@ int i2c_init(i2c_t *i2c, mp_hal_pin_obj_t scl, mp_hal_pin_obj_t sda, uint32_t fr
         i2c->TIMINGR = 0x50100103;
     } else if (freq >= 400000) {
         i2c->TIMINGR = 0x70330309;
-    } else if (freq >= 100000) {
-        i2c->TIMINGR = 0xb0420f13;
     } else {
-        return -MP_EINVAL;
+        i2c->TIMINGR = 0xb0420f13;
     }
     #endif
 
