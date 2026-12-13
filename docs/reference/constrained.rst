@@ -85,6 +85,8 @@ imported in the usual way. Alternatively some or all modules may be implemented
 as frozen bytecode: on most platforms this saves even more RAM as the bytecode
 is run directly from flash rather than being stored in RAM.
 
+.. _lazy_imports:
+
 Lazy imports
 ~~~~~~~~~~~~
 
@@ -110,23 +112,25 @@ not appear in ``sys.modules`` - until the name is actually used:
     def log(data):
         print(json.dumps(data))
 
-This is restricted to module scope (a ``SyntaxError`` elsewhere), does not
-support ``lazy from module import *``, and - unlike CPython - ``lazy`` is a
-reserved word in any build with the feature enabled rather than a true
-context-sensitive keyword. If the target module fails to import, the error
-is raised at the point of first use, not at the ``lazy import`` statement.
+Lazy import statements are allowed only at module scope. They raise
+``SyntaxError`` in functions and classes, and in ``try``, ``except``,
+``finally`` and ``with`` blocks even at module scope.
+``lazy from module import *`` is not supported. Unlike CPython, ``lazy``
+is a reserved word when the feature is enabled. If the target module
+fails to import, the error is raised at the point of first use, not at
+the lazy import statement.
 
 This is a compile-time opt-in (default off, independent of the usual
 feature-level ladder) since the check it adds to every global/name lookup
 has a small permanent runtime cost that isn't free to enable everywhere -
 see the comment above ``MICROPY_MODULE_LAZY_IMPORT`` in ``py/mpconfig.h``.
 
-On builds without this feature, the same effect can be achieved manually,
-at no extra cost, using module-level ``__getattr__`` (`PEP 562
-<https://peps.python.org/pep-0562/>`_, ``MICROPY_MODULE_GETATTR``, on by
-default): have the module needing the optional dependency defer the import
-into its own ``__getattr__``, caching the result in its globals so the
-``__getattr__`` call only happens once:
+On builds with ``MICROPY_MODULE_GETATTR`` enabled, a package can use
+module-level ``__getattr__`` (`PEP 562
+<https://peps.python.org/pep-0562/>`_) to defer loading an optional
+dependency until an attribute is requested. This does not require
+``MICROPY_MODULE_LAZY_IMPORT``. Cache the imported value in the package's
+globals so subsequent lookups don't call ``__getattr__`` again:
 
 .. code::
 
@@ -134,15 +138,15 @@ into its own ``__getattr__``, caching the result in its globals so the
     def __getattr__(name):
         if name == "heavy_thing":
             global heavy_thing
-            from . import _heavy_impl as heavy_thing
+            import mypackage._heavy_impl as heavy_thing
             return heavy_thing
         raise AttributeError(name)
 
-This only intercepts attribute access on ``mypackage`` itself (e.g.
-``mypackage.heavy_thing``), not a bare ``from mypackage import heavy_thing``
-at the call site, and requires the module author to write it explicitly -
-but it works everywhere, with no config flag and no runtime cost for
-modules that don't use it.
+After ``import mypackage``, the dependency is loaded on the first access
+to ``mypackage.heavy_thing``. An ordinary
+``from mypackage import heavy_thing`` can also call ``__getattr__``, but
+it resolves the attribute during the import statement, not when
+``heavy_thing`` is first used.
 
 Execution phase
 ~~~~~~~~~~~~~~~

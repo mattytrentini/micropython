@@ -16,6 +16,9 @@ features).
 This chapter describes features and peculiarities of MicroPython
 implementation and the best practices to use them.
 
+On supported builds, :ref:`lazy imports <lazy_imports>` defer loading a
+module until an imported name is first used.
+
 .. toctree::
    :maxdepth: 1
 
