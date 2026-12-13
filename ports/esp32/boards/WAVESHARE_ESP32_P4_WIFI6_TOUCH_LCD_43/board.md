@@ -95,13 +95,27 @@ the host's network connection and the serial console, without working C6 Wi-Fi.
 Use the URL of an actual driver package; no board-specific package is bundled
 or published by this definition.
 
+This integration checkout also provides optional ``LVGL`` (Rev1.x) and
+``LVGL_REV3`` (Rev3.x) variants. They require the separate external repository
+at ``user_modules/p4_lvgl``; see its README for dependency pins, licensing,
+build instructions and Python-package installation. Build the Rev1.x profile::
+
+    mpbuild build WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_43 LVGL --build-container p4-lvgl-idf:5.5.2-cm2.4.11
+
+These variants compile LVGL and a native ``_p4_dsi`` transport through a
+``c_module()`` manifest, without freezing the Python peripheral drivers.
+They reserve the first 4 MiB rather than 2 MiB, leaving 28 MiB for the filesystem.
+**Back up files and erase flash when changing partition layouts.**
+Flash the combined image at ``0x2000`` from the build directory ending in
+``-LVGL`` or ``-LVGL_REV3``. The default and ``REV3`` builds remain unchanged.
+
 Hardware boundaries for external drivers:
 
 - The LCD is a 480 x 800 ST7701 panel on two-lane MIPI-DSI, with reset GPIO27
   and inverted PWM backlight GPIO26. Its DPHY requires LDO3 at 2.5 V.
-  **The current MicroPython ESP32 port has no Python MIPI-DSI API. A working
-  display cannot be added with mip alone.** It requires a native transport
-  binding in a different firmware build; this definition does not add one.
+  **The standard firmware has no Python MIPI-DSI API. A working display
+  cannot be added with mip alone.** Use the optional LVGL integration above
+  for the native transport, then mip-install its Python panel/touch package.
 - Touch uses a GT911 on the shared I2C bus, with addresses 0x5D or 0x14.
   The vendor's corrected BSP uses polling without assigning reset/interrupt
   GPIOs; older bundled examples disagree. Do not drive those signals without
